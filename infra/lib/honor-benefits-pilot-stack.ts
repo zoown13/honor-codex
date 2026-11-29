@@ -487,7 +487,7 @@ export class HonorBenefitsPilotStack extends Stack {
         "          - key: Strict-Transport-Security",
         "            value: 'max-age=31536000; includeSubDomains'",
         "          - key: Content-Security-Policy",
-        "            value: \"default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' 'unsafe-inline' https://dapi.kakao.com https://*.daumcdn.net; style-src 'self' 'unsafe-inline' https://*.daumcdn.net; img-src 'self' data: blob: https://*.kakao.com https://*.daum.net https://*.daumcdn.net; font-src 'self' data:; connect-src 'self' https://*.execute-api.ap-northeast-2.amazonaws.com https://dapi.kakao.com https://*.kakao.com https://*.daum.net; worker-src 'self' blob:; manifest-src 'self'; frame-src 'self' https://*.kakao.com https://*.daum.net; upgrade-insecure-requests\"",
+        "            value: \"default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' 'unsafe-inline' https://dapi.kakao.com https://t1.kakaocdn.net https://*.daumcdn.net; style-src 'self' 'unsafe-inline' https://*.daumcdn.net; img-src 'self' data: blob: https://*.kakao.com https://*.daum.net https://*.daumcdn.net https://t1.kakaocdn.net https://mts.kakaocdn.net; font-src 'self' data:; connect-src 'self' https://*.execute-api.ap-northeast-2.amazonaws.com https://dapi.kakao.com https://*.kakao.com https://*.daum.net; worker-src 'self' blob:; manifest-src 'self'; frame-src 'self' https://*.kakao.com https://*.daum.net; upgrade-insecure-requests\"",
         "          - key: Referrer-Policy",
         "            value: 'strict-origin-when-cross-origin'",
         "          - key: Permissions-Policy",
