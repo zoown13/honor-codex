@@ -14,6 +14,7 @@ import {
   getReviewChange,
   getReviewSummary,
   isApiError,
+  reviewChange,
   saveActiveReviewOperation,
   setPilotAdminAccess,
   type ActiveReviewOperation,
@@ -75,6 +76,12 @@ export function AdminPanel() {
   const [reviewPageIndex, setReviewPageIndex] = useState(0);
   const [reviewPageCursors, setReviewPageCursors] = useState<Array<string | undefined>>([undefined]);
   const [reviewListLoading, setReviewListLoading] = useState(false);
+  const [reviewListError, setReviewListError] = useState("");
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [confirmSelected, setConfirmSelected] = useState(false);
+  const [approvingSelected, setApprovingSelected] = useState(false);
+  const [selectedResult, setSelectedResult] = useState("");
+  const [publishRefresh, setPublishRefresh] = useState(0);
   const [dialogGroup, setDialogGroup] = useState<ReviewSummaryGroup | null>(null);
   const [acknowledged, setAcknowledged] = useState(false);
   const [confirmation, setConfirmation] = useState("");
@@ -92,6 +99,7 @@ export function AdminPanel() {
       setUnclassifiedCount(response.unclassifiedCount);
       setAccessRequired(false);
       setAccessInput("");
+      return response;
     } catch (caught) {
       if (isApiError(caught, 401) || isApiError(caught, 403)) {
         clearPilotAdminAccess();
@@ -120,9 +128,13 @@ export function AdminPanel() {
   useEffect(() => {
     if (!dialogGroup && !reviewListGroup && !detailChange) return;
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || busyOperationId) return;
+      if (event.key !== "Escape" || busyOperationId || approvingSelected) return;
       if (detailChange) {
         setDetailChange(null);
+        return;
+      }
+      if (confirmSelected) {
+        setConfirmSelected(false);
         return;
       }
       setDialogGroup(null);
@@ -131,7 +143,7 @@ export function AdminPanel() {
     };
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [busyOperationId, detailChange, dialogGroup, reviewListGroup]);
+  }, [approvingSelected, busyOperationId, confirmSelected, detailChange, dialogGroup, reviewListGroup]);
 
   const totalPending = useMemo(
     () => unclassifiedCount + groups.reduce((total, group) => total + group.count, 0),
@@ -152,9 +164,11 @@ export function AdminPanel() {
     cursors: Array<string | undefined>,
   ) {
     setReviewListLoading(true);
-    setError("");
+    setReviewListError("");
     try {
       const page = await getReviewBatchPage(group, cursor, REVIEW_PAGE_SIZE);
+      setSelectedIds([]);
+      setConfirmSelected(false);
       setReviewPage(page);
       setReviewPageIndex(pageIndex);
       setReviewPageCursors(cursors);
@@ -164,7 +178,7 @@ export function AdminPanel() {
         setAccessRequired(true);
         setReviewListGroup(null);
       }
-      setError(caught instanceof Error ? caught.message : "전체 검수 목록을 불러오지 못했습니다.");
+      setReviewListError(caught instanceof Error ? caught.message : "전체 검수 목록을 불러오지 못했습니다.");
     } finally {
       setReviewListLoading(false);
     }
@@ -174,6 +188,9 @@ export function AdminPanel() {
     const cursors = [undefined];
     setReviewListGroup(group);
     setReviewPage(null);
+    setSelectedIds([]);
+    setConfirmSelected(false);
+    setSelectedResult("");
     setReviewPageIndex(0);
     setReviewPageCursors(cursors);
     void loadReviewListPage(group, undefined, 0, cursors);
@@ -186,13 +203,64 @@ export function AdminPanel() {
 
   async function openReviewDetail(changeId: string) {
     setDetailLoadingId(changeId);
-    setError("");
+    setReviewListError("");
     try {
       setDetailChange(await getReviewChange(changeId));
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "정제 상세를 불러오지 못했습니다.");
+      setReviewListError(caught instanceof Error ? caught.message : "검수 상세를 불러오지 못했습니다.");
     } finally {
       setDetailLoadingId("");
+    }
+  }
+
+  const selectedChanges = reviewPage?.items.filter((change) => selectedIds.includes(change.id)) ?? [];
+  const selectedDeleteCount = selectedChanges.filter((change) => change.action === "DELETE").length;
+  const selectionLocked = reviewListLoading || approvingSelected || Boolean(activeOperation) || Boolean(busyOperationId);
+
+  async function approveSelectedChanges() {
+    if (!reviewListGroup || !confirmSelected || selectionLocked || !selectedChanges.length) return;
+    setApprovingSelected(true);
+    setSelectedResult("");
+    setReviewListError("");
+    const approvedIds = new Set<string>();
+    let approvalError = "";
+    try {
+      for (const change of selectedChanges) {
+        try {
+          const result = await reviewChange(change.id, "approve");
+          if (result?.status === "APPROVED") approvedIds.add(change.id);
+        } catch (caught) {
+          if (isApiError(caught, 409)) continue;
+          approvalError = caught instanceof Error ? caught.message : "선택 항목을 승인하지 못했습니다.";
+          break;
+        }
+      }
+
+      const remaining = selectedChanges.length - approvedIds.size;
+      const result = `${approvedIds.size}건 승인 완료${remaining ? ` · ${remaining}건 승인 여부 미확인` : ""}`;
+      setSelectedResult(result);
+      setNotice(result);
+      setConfirmSelected(false);
+      setSelectedIds([]);
+      setReviewPage((current) => current && {
+        ...current,
+        items: current.items.filter((change) => !approvedIds.has(change.id)),
+        total: current.total - approvedIds.size
+      });
+      setPublishRefresh((current) => current + 1);
+      const summary = await loadSummary();
+      const group = summary?.groups.find((item) =>
+        item.source === reviewListGroup.source && item.detectedAt === reviewListGroup.detectedAt
+      );
+      if (group) {
+        setReviewListGroup(group);
+        await loadReviewListPage(group, undefined, 0, [undefined]);
+      } else if (summary) {
+        closeReviewList();
+      }
+      if (approvalError) setReviewListError(approvalError);
+    } finally {
+      setApprovingSelected(false);
     }
   }
 
@@ -383,7 +451,7 @@ export function AdminPanel() {
 
       <div className="admin-operations">
         <AdminIngestionPanel onCompleted={loadSummary} />
-        <AdminPublishPanel onPublished={loadSummary} />
+        <AdminPublishPanel onPublished={loadSummary} refreshKey={publishRefresh} />
         <AdminOrdinanceSummaryPanel onCompleted={loadSummary} />
       </div>
 
@@ -464,7 +532,7 @@ export function AdminPanel() {
                           {group.label} {group.count.toLocaleString("ko-KR")}건 일괄 승인
                         </button>
                       ) : (
-                        <p className="review-ineligible" role="note">{group.ineligibleReason ?? "이 그룹은 일괄 승인할 수 없습니다."}</p>
+                        <p className="review-ineligible" role="note">{group.ineligibleReason} 전체 검토에서 확인한 항목을 선택해 승인할 수 있습니다.</p>
                       )}
                     </section>
                   ))}
@@ -489,17 +557,40 @@ export function AdminPanel() {
             aria-labelledby="review-list-title"
             aria-describedby="review-list-description"
           >
-            <button className="review-dialog__close" type="button" aria-label="전체 검수 목록 닫기" onClick={closeReviewList}>×</button>
+            <button className="review-dialog__close" type="button" aria-label="전체 검수 목록 닫기" disabled={approvingSelected} onClick={closeReviewList}>×</button>
             <span className="eyebrow">{REVIEW_PAGE_SIZE}건씩 빠르게 확인</span>
             <h3 id="review-list-title">{reviewListGroup.label} 전체 검수</h3>
-            <p id="review-list-description">표본 5건에 한정하지 않고 승인 대상 전체를 확인합니다. 원문은 새 창에서 열립니다.</p>
+            <p id="review-list-description">상세와 공식 원문을 확인한 뒤 승인할 항목을 선택하세요.</p>
 
+            {selectedResult ? <p role="status">{selectedResult}</p> : null}
+            {reviewListError ? <p className="form-error" role="alert">{reviewListError}</p> : null}
             {reviewListLoading && !reviewPage ? <p className="review-list__status" role="status">목록을 불러오는 중…</p> : null}
             {reviewPage ? (
               <>
+                <div className="review-list__selection">
+                  <button className="secondary-button" type="button" disabled={selectionLocked || confirmSelected || !reviewPage.items.length}
+                    onClick={() => setSelectedIds(selectedChanges.length === reviewPage.items.length ? [] : reviewPage.items.map((change) => change.id))}>
+                    {selectedChanges.length && selectedChanges.length === reviewPage.items.length ? "이 페이지 선택 해제" : "이 페이지 전체 선택"}
+                  </button>
+                  <button className="primary-button" type="button" disabled={selectionLocked || confirmSelected || !selectedChanges.length}
+                    onClick={() => setConfirmSelected(true)}>
+                    선택 {selectedChanges.length}건 승인
+                  </button>
+                </div>
+                {confirmSelected ? (
+                  <div className="review-list__confirmation">
+                    <p>확인한 {selectedChanges.length}건을 승인할까요?{selectedDeleteCount ? ` 삭제 ${selectedDeleteCount}건이 포함됩니다.` : ""} 공개 반영은 게시 화면에서 진행합니다.</p>
+                    <div className="review-list__selection">
+                      <button className="secondary-button" type="button" disabled={approvingSelected} onClick={() => setConfirmSelected(false)}>취소</button>
+                      <button className="approve-button" type="button" disabled={approvingSelected} onClick={() => void approveSelectedChanges()}>
+                        {approvingSelected ? "승인 중…" : `${selectedChanges.length}건 승인 확정`}
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
                 <div className="review-list__range" aria-live="polite">
                   <strong>
-                    {(reviewPageIndex * REVIEW_PAGE_SIZE + 1).toLocaleString("ko-KR")}–
+                    {reviewPage.items.length ? (reviewPageIndex * REVIEW_PAGE_SIZE + 1).toLocaleString("ko-KR") : "0"}–
                     {(reviewPageIndex * REVIEW_PAGE_SIZE + reviewPage.items.length).toLocaleString("ko-KR")}
                   </strong>
                   <span>/ {reviewPage.total.toLocaleString("ko-KR")}건</span>
@@ -509,6 +600,12 @@ export function AdminPanel() {
                     const benefit = currentBenefit(change);
                     return (
                       <article key={change.id} role="listitem">
+                        <input className="review-list__checkbox" type="checkbox" aria-label={`${benefit?.title ?? change.benefitId} 선택`}
+                          checked={selectedIds.includes(change.id)} disabled={selectionLocked || confirmSelected}
+                          onChange={(event) => {
+                            const checked = event.target.checked;
+                            setSelectedIds((current) => checked ? [...current, change.id] : current.filter((id) => id !== change.id));
+                          }} />
                         <div>
                           <span>{change.action === "ADD" ? "신규" : change.action === "UPDATE" ? "수정" : "삭제"}</span>
                           <strong>{benefit?.title ?? change.benefitId}</strong>
@@ -518,7 +615,7 @@ export function AdminPanel() {
                           <button
                             className="secondary-button"
                             type="button"
-                            disabled={detailLoadingId === change.id}
+                            disabled={Boolean(detailLoadingId) || approvingSelected}
                             onClick={() => void openReviewDetail(change.id)}
                           >
                             {detailLoadingId === change.id ? "불러오는 중…" : benefit?.summaryProvenance ? "AI 핵심 보기" : "검수 상세"}
@@ -532,9 +629,9 @@ export function AdminPanel() {
                   })}
                 </div>
                 <nav className="review-list__pagination" aria-label="전체 검수 목록 페이지">
-                  <button className="secondary-button" type="button" disabled={reviewListLoading || reviewPageIndex === 0} onClick={previousReviewPage}>이전 {REVIEW_PAGE_SIZE}건</button>
+                  <button className="secondary-button" type="button" disabled={reviewListLoading || approvingSelected || confirmSelected || reviewPageIndex === 0} onClick={previousReviewPage}>이전 {REVIEW_PAGE_SIZE}건</button>
                   <span>{reviewPageIndex + 1}페이지</span>
-                  <button className="secondary-button" type="button" disabled={reviewListLoading || !reviewPage.nextCursor} onClick={nextReviewPage}>다음 {REVIEW_PAGE_SIZE}건</button>
+                  <button className="secondary-button" type="button" disabled={reviewListLoading || approvingSelected || confirmSelected || !reviewPage.nextCursor} onClick={nextReviewPage}>다음 {REVIEW_PAGE_SIZE}건</button>
                 </nav>
               </>
             ) : null}

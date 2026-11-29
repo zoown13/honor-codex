@@ -17,7 +17,7 @@ const SOURCE_LABEL: Record<ReviewSource, string> = {
 
 const ACTIVE_STATUSES = new Set(["PREPARING", "STAGED", "DEPLOYING", "DEPLOYED"]);
 
-export function AdminPublishPanel({ onPublished }: { onPublished?: () => void }) {
+export function AdminPublishPanel({ onPublished, refreshKey }: { onPublished?: () => void; refreshKey?: number }) {
   const [status, setStatus] = useState<PublishStatusResponse | null>(null);
   const [selected, setSelected] = useState<ReviewSource[]>([]);
   const [confirmation, setConfirmation] = useState("");
@@ -45,7 +45,7 @@ export function AdminPublishPanel({ onPublished }: { onPublished?: () => void })
     let active = true;
     queueMicrotask(() => { if (active) void load(); });
     return () => { active = false; };
-  }, [load]);
+  }, [load, refreshKey]);
   useEffect(() => {
     if (!status?.operation || !ACTIVE_STATUSES.has(status.operation.status)) return;
     const timer = window.setTimeout(() => void load(), 4_000);

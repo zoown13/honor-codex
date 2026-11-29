@@ -3,6 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { AdminPanel } from "../components/admin-panel";
 import {
   getReviewSummary,
+  getPublishStatus,
+  listPendingChanges,
   saveActiveReviewOperation,
   type ActiveReviewOperation
 } from "../lib/api";
@@ -78,5 +80,36 @@ describe("AdminPanel", () => {
     expect(within(dialog).getByText("1페이지")).toBeInTheDocument();
     expect(within(dialog).getByText("/ 1건")).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "다음 25건" })).toBeDisabled();
+  });
+
+  it("approves only the explicitly selected rows in a routine batch after confirmation", async () => {
+    const user = userEvent.setup();
+    const [sample] = await listPendingChanges();
+    const benefit = sample!.after!;
+    const changes = ["첫 번째 수정", "두 번째 수정", "삭제 검수"].map((title, index) => ({
+      ...sample,
+      id: `change-${index}`,
+      action: index === 2 ? "DELETE" : "UPDATE",
+      before: { ...benefit, title },
+      after: index === 2 ? undefined : { ...benefit, title },
+    }));
+    localStorage.setItem("honor-pilot-review-changes", JSON.stringify(changes));
+    render(<AdminPanel />);
+
+    await user.click(await screen.findByRole("button", { name: "전체 3건 검토" }));
+    const dialog = within(screen.getByRole("dialog", { name: "병무청 예우시설 전체 검수" }));
+    await user.click(await dialog.findByRole("button", { name: "이 페이지 전체 선택" }));
+    await user.click(dialog.getByRole("button", { name: "선택 3건 승인" }));
+    expect(dialog.getByText(/삭제 1건이 포함됩니다/)).toBeInTheDocument();
+    await user.click(dialog.getByRole("button", { name: "취소" }));
+    await user.click(dialog.getByRole("checkbox", { name: "삭제 검수 선택" }));
+    await user.click(dialog.getByRole("button", { name: "선택 2건 승인" }));
+    expect((await getPublishStatus()).sources.MMA_FACILITIES).toEqual({ pending: 3, approved: 0 });
+    await user.click(dialog.getByRole("button", { name: "2건 승인 확정" }));
+
+    expect(await dialog.findByText("2건 승인 완료")).toBeInTheDocument();
+    expect(await dialog.findByRole("checkbox", { name: "삭제 검수 선택" })).not.toBeChecked();
+    expect(dialog.queryByRole("checkbox", { name: "첫 번째 수정 선택" })).not.toBeInTheDocument();
+    expect((await getPublishStatus()).sources.MMA_FACILITIES).toEqual({ pending: 1, approved: 2 });
   });
 });
