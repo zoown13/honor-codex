@@ -607,7 +607,8 @@ describe("HonorBenefitsPilotStack", () => {
     ).toBe(true);
     expect(amplifyApp.Properties.CustomHeaders).not.toMatch(/^customHeaders:/);
     expect(amplifyApp.Properties.CustomHeaders).toContain("Content-Security-Policy");
-    expect(amplifyApp.Properties.CustomHeaders).toContain("https://dapi.kakao.com");
+    expect(amplifyApp.Properties.CustomHeaders).toMatch(/script-src [^;]*https:\/\/dapi\.kakao\.com [^;]*https:\/\/t1\.kakaocdn\.net\b/);
+    expect(amplifyApp.Properties.CustomHeaders).toMatch(/img-src [^;]*https:\/\/t1\.kakaocdn\.net [^;]*https:\/\/mts\.kakaocdn\.net\b/);
     expect(amplifyApp.Properties.CustomHeaders).toContain("https://*.execute-api.ap-northeast-2.amazonaws.com");
     expect(amplifyApp.Properties.CustomHeaders).toContain("Permissions-Policy");
     expect(amplifyApp.Properties.CustomHeaders).toContain("Strict-Transport-Security");
