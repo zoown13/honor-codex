@@ -84,6 +84,8 @@ self.addEventListener("fetch", (event) => {
     return;
   }
   if (request.mode === "navigate") {
+    // Owner tools require live data. Leave their navigation to the browser.
+    if (url.searchParams.get("view") === "admin") return;
     event.respondWith(networkFirst(request));
     return;
   }

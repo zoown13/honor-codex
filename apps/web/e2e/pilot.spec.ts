@@ -72,6 +72,20 @@ test("last verified dataset and app shell remain available offline", async ({ br
   await context.close();
 });
 
+test("owner navigation goes directly to the server when the offline worker is active", async ({ page }) => {
+  await page.goto("./");
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.register("/sw-v2.js", { scope: "/" });
+    await navigator.serviceWorker.ready;
+  });
+  await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+
+  const response = await page.goto("./?view=admin");
+  expect(response?.ok()).toBe(true);
+  expect(response?.fromServiceWorker()).toBe(false);
+  await expect(page.getByRole("heading", { name: "병무청 예우시설" })).toBeVisible();
+});
+
 test("precise device coordinates never enter application network requests", async ({ browser, baseURL }) => {
   const latitude = 37.123456;
   const longitude = 127.654321;
